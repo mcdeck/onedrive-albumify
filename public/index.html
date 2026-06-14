@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OneDrive Albumify - Convert folders to albums instantly</title>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Custom Stylesheet -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="dark-theme">
+  <!-- Background Ambient Glows -->
+  <div class="ambient-glow glow-1"></div>
+  <div class="ambient-glow glow-2"></div>
+  <div class="ambient-glow glow-3"></div>
+
+  <!-- Loading Screen -->
+  <div id="app-loader" class="full-screen-loader">
+    <div class="spinner-container">
+      <div class="custom-spinner"></div>
+      <p class="loader-text">Loading OneDrive Albumify...</p>
+    </div>
+  </div>
+
+  <!-- Setup Screen (shown if not configured) -->
+  <div id="setup-screen" class="setup-container hidden">
+    <div class="setup-card">
+      <div class="setup-header">
+        <div class="logo">
+          <i class="fa-brands fa-microsoft logo-icon"></i>
+          <span>OneDrive <span class="accent-text">Albumify</span></span>
+        </div>
+        <h1>App Configuration</h1>
+        <p>Before connecting, you need to register an application in your Microsoft Entra ID (Azure Portal) to get credentials.</p>
+      </div>
+
+      <div class="setup-body">
+        <!-- Collapsible Setup Instructions -->
+        <details class="setup-instructions">
+          <summary><i class="fa-solid fa-circle-info"></i> How to register your app (Step-by-Step Guide)</summary>
+          <div class="instruction-content">
+            <ol>
+              <li>Go to the <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener">Azure Portal App Registrations <i class="fa-solid fa-external-link"></i></a>.</li>
+              <li>Click <strong>New registration</strong>.</li>
+              <li>Enter a Name (e.g. <code>OneDrive Albumify</code>).</li>
+              <li>Under Supported account types, choose <strong>Accounts in any organizational directory and personal Microsoft accounts</strong> (Required for personal OneDrive).</li>
+              <li>Under Redirect URI, select <strong>Web</strong> and enter <code>http://localhost:3000/auth/callback</code> (or your custom port/domain).</li>
+              <li>Click <strong>Register</strong>.</li>
+              <li>Copy the <strong>Application (client) ID</strong> and paste it below.</li>
+              <li>Go to <strong>Certificates & secrets</strong> in the left menu.</li>
+              <li>Click <strong>New client secret</strong>, set an expiration, and click Add.</li>
+              <li>Copy the secret <strong>Value</strong> (not the ID) and paste it below.</li>
+            </ol>
+          </div>
+        </details>
+
+        <form id="config-form">
+          <div class="form-group">
+            <label for="client-id"><i class="fa-solid fa-key"></i> Application (Client) ID</label>
+            <input type="text" id="client-id" placeholder="e.g. 4a8b7c9d-1234-5678-abcd-ef0123456789" required>
+          </div>
+          <div class="form-group">
+            <label for="client-secret"><i class="fa-solid fa-lock"></i> Client Secret</label>
+            <div class="input-password-wrapper">
+              <input type="password" id="client-secret" placeholder="Enter your client secret value" required>
+              <button type="button" class="btn-toggle-password" id="toggle-secret">
+                <i class="fa-solid fa-eye"></i>
+              </button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="redirect-uri"><i class="fa-solid fa-route"></i> Redirect URI</label>
+            <input type="text" id="redirect-uri" value="http://localhost:3000/auth/callback" required readonly>
+            <small class="form-hint">Must match the Redirect URI set in your Azure portal app registration.</small>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">
+            <i class="fa-solid fa-floppy-disk"></i> Save Configuration
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connection Screen (shown if configured but not logged in) -->
+  <div id="login-screen" class="login-container hidden">
+    <div class="login-card">
+      <div class="login-logo">
+        <i class="fa-solid fa-images login-logo-icon"></i>
+      </div>
+      <h1>OneDrive <span class="gradient-text">Albumify</span></h1>
+      <p class="subtitle">Turn your Microsoft OneDrive picture folders into beautiful shared albums in one click.</p>
+      
+      <div class="features-list">
+        <div class="feature-item">
+          <i class="fa-solid fa-folder-open text-primary"></i>
+          <div>
+            <h3>Browse Pictures Folder</h3>
+            <p>Access your standard Pictures folder directly inside OneDrive.</p>
+          </div>
+        </div>
+        <div class="feature-item">
+          <i class="fa-solid fa-wand-magic-sparkles text-accent"></i>
+          <div>
+            <h3>One-Click Conversion</h3>
+            <p>Select any folder and instantly bundle its photos into a real OneDrive album.</p>
+          </div>
+        </div>
+        <div class="feature-item">
+          <i class="fa-solid fa-shield-halved text-success"></i>
+          <div>
+            <h3>Secure Connection</h3>
+            <p>Your credentials are stored locally. Auth tokens use official Microsoft Graph API.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="login-actions">
+        <a href="/auth/login" class="btn btn-primary btn-lg btn-block btn-login">
+          <i class="fa-brands fa-windows"></i> Connect with OneDrive
+        </a>
+        <button type="button" class="btn btn-secondary btn-block" id="btn-reconfigure">
+          <i class="fa-solid fa-cog"></i> Adjust API Credentials
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main App Layout (shown when authenticated) -->
+  <div id="app-layout" class="app-wrapper hidden">
+    
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <i class="fa-solid fa-images sidebar-logo-icon"></i>
+        <span>OneDrive <span class="accent-text">Albumify</span></span>
+      </div>
+
+      <div class="sidebar-user">
+        <div class="avatar" id="user-avatar">
+          <i class="fa-solid fa-user"></i>
+        </div>
+        <div class="user-details">
+          <h3 id="user-name">User Name</h3>
+          <p id="user-email">user@email.com</p>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="nav-item active" data-target="browse-section" id="nav-browse">
+          <i class="fa-solid fa-folder-tree"></i> Browse Pictures
+        </button>
+        <button class="nav-item" data-target="albums-section" id="nav-albums">
+          <i class="fa-solid fa-images"></i> My Albums
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="btn-settings" class="btn-icon-label" title="App Settings">
+          <i class="fa-solid fa-cog"></i> Configuration
+        </button>
+        <a href="/auth/logout" class="btn-logout">
+          <i class="fa-solid fa-right-from-bracket"></i> Logout
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="content-area">
+      <!-- Top header -->
+      <header class="content-header">
+        <div class="header-title-wrapper">
+          <h1 id="section-title">Browse Pictures</h1>
+          <p id="section-subtitle">Navigate through your Pictures folder to create albums.</p>
+        </div>
+        <div class="header-actions">
+          <button id="btn-refresh" class="btn btn-icon" title="Refresh files">
+            <i class="fa-solid fa-arrows-rotate"></i>
+          </button>
+        </div>
+      </header>
+
+      <!-- Section: Browse Pictures Folder -->
+      <section id="browse-section" class="tab-content">
+        <!-- Breadcrumbs Navigation -->
+        <div class="breadcrumbs-container">
+          <ul class="breadcrumbs" id="breadcrumbs-list">
+            <li><span class="breadcrumb-item active" data-id="photos"><i class="fa-solid fa-house"></i> Pictures</span></li>
+          </ul>
+        </div>
+
+        <!-- Folder Info & Album conversion header -->
+        <div class="folder-action-bar hidden" id="folder-action-bar">
+          <div class="folder-info-text">
+            <span class="folder-badge"><i class="fa-solid fa-folder"></i> Folder</span>
+            <h2 id="current-folder-title">Folder Name</h2>
+            <p id="current-folder-stats">Contains 0 files</p>
+          </div>
+          <button id="btn-convert-album" class="btn btn-accent btn-glow">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> Convert Folder to Album
+          </button>
+        </div>
+
+        <!-- Directory Grid / List -->
+        <div class="files-grid" id="files-grid">
+          <!-- Dynamically populated -->
+        </div>
+
+        <!-- Empty state -->
+        <div class="empty-state hidden" id="browse-empty-state">
+          <div class="empty-icon"><i class="fa-regular fa-image"></i></div>
+          <h3>No pictures or folders found</h3>
+          <p>This folder doesn't contain any folders or images. Upload some photos to OneDrive first!</p>
+        </div>
+      </section>
+
+      <!-- Section: My Albums -->
+      <section id="albums-section" class="tab-content hidden">
+        <div class="albums-grid" id="albums-grid">
+          <!-- Dynamically populated -->
+        </div>
+
+        <!-- Empty state -->
+        <div class="empty-state hidden" id="albums-empty-state">
+          <div class="empty-icon"><i class="fa-solid fa-images"></i></div>
+          <h3>No albums created yet</h3>
+          <p>Use the "Browse Pictures" section to select a folder and convert it into a beautiful OneDrive photo album!</p>
+        </div>
+      </section>
+
+      <!-- Section: Album Details (View Album items) -->
+      <section id="album-details-section" class="tab-content hidden">
+        <div class="album-details-header">
+          <button id="btn-back-to-albums" class="btn btn-secondary">
+            <i class="fa-solid fa-arrow-left"></i> Back to Albums
+          </button>
+          <div class="album-details-info">
+            <h2 id="view-album-title">Album Name</h2>
+            <p id="view-album-stats">0 items</p>
+          </div>
+          <a href="#" id="btn-open-onedrive" target="_blank" class="btn btn-primary">
+            <i class="fa-solid fa-external-link"></i> View on OneDrive
+          </a>
+        </div>
+        <div class="files-grid" id="album-items-grid">
+          <!-- Dynamically populated -->
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Create Album -->
+  <div class="modal-overlay hidden" id="album-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2><i class="fa-solid fa-wand-magic-sparkles text-accent"></i> Convert to Album</h2>
+        <button class="modal-close" id="btn-close-modal"><i class="fa-solid fa-times"></i></button>
+      </div>
+      <div class="modal-body">
+        <p id="album-modal-desc">This will create a new virtual <strong>photo album</strong> in your OneDrive and add all photos inside this folder to it. The original files will remain in their original folders.</p>
+        
+        <!-- Album Creation Form -->
+        <form id="create-album-form">
+          <div class="form-group">
+            <label for="album-name">Album Name</label>
+            <input type="text" id="album-name" required placeholder="Enter album name">
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancel</button>
+            <button type="submit" class="btn btn-accent btn-glow" id="btn-submit-album">
+              <span class="btn-text">Create Album</span>
+              <span class="btn-spinner hidden"><i class="fa-solid fa-circle-notch fa-spin"></i> Creating...</span>
+            </button>
+          </div>
+        </form>
+
+        <!-- Album Creation Progress (Hidden initially) -->
+        <div class="progress-container hidden" id="album-progress-container">
+          <div class="progress-info">
+            <span class="progress-status" id="progress-status-label">Initializing...</span>
+            <span class="progress-percent" id="progress-percent-label">0%</span>
+          </div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="progress-bar-fill"></div>
+          </div>
+          <p class="progress-item-detail" id="progress-current-item">Preparing files...</p>
+          
+          <!-- Activity logs (Collapsed by default) -->
+          <details class="log-details" id="log-details-accordion">
+            <summary><i class="fa-solid fa-list-ul"></i> View Activity Logs</summary>
+            <div class="log-window" id="progress-log-window">
+              <!-- Logs populated dynamically -->
+            </div>
+          </details>
+          
+          <div class="modal-actions hidden" id="progress-finished-actions">
+            <button type="button" class="btn btn-primary btn-block btn-glow" id="btn-progress-done">
+              <i class="fa-solid fa-circle-check"></i> Done
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- Image Lightbox Modal -->
+  <div class="lightbox-overlay hidden" id="lightbox">
+    <button class="lightbox-close" id="lightbox-close"><i class="fa-solid fa-xmark"></i></button>
+    <div class="lightbox-content">
+      <img src="" id="lightbox-img" alt="Enlarged view">
+      <h3 id="lightbox-title">Image Name</h3>
+    </div>
+  </div>
+
+  <!-- Scripts -->
+  <script src="app.js"></script>
+</body>
+</html>
