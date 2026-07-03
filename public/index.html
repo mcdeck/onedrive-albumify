@@ -297,9 +297,27 @@
             </div>
           </details>
           
-          <div class="modal-actions hidden" id="progress-finished-actions">
+          <div class="modal-actions hidden" id="progress-finished-actions" style="margin-top: 20px;">
             <button type="button" class="btn btn-primary btn-block btn-glow" id="btn-progress-done">
               <i class="fa-solid fa-circle-check"></i> Done
+            </button>
+          </div>
+        </div>
+
+        <!-- Album Conflict Resolution (Hidden initially) -->
+        <div class="progress-container hidden" id="album-conflict-container">
+          <div class="empty-icon text-accent" style="font-size: 2.5rem; text-align: center; margin-bottom: 12px; opacity: 0.85;">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+          </div>
+          <p class="conflict-message" id="conflict-msg-text" style="text-align: center; font-size: 0.92rem; line-height: 1.5; color: var(--text-main); margin-bottom: 20px;">
+            An album with this name already exists.
+          </p>
+          <div class="modal-actions" style="flex-direction: column; gap: 10px; margin-top: 0; width: 100%;">
+            <button type="button" class="btn btn-primary btn-block btn-glow" id="btn-conflict-merge">
+              <i class="fa-solid fa-folder-plus"></i> Add to Existing Album
+            </button>
+            <button type="button" class="btn btn-secondary btn-block" id="btn-conflict-rename">
+              <i class="fa-solid fa-pen"></i> Choose a Different Name
             </button>
           </div>
         </div>

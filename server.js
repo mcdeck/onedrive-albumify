@@ -129,10 +129,47 @@ app.get('/api/config/status', (req, res) => {
 });
 
 // 2. Save configuration
-app.post('/api/config', (req, res) => {
+app.post('/api/config', async (req, res) => {
   const { clientId, clientSecret, redirectUri } = req.body;
   if (!clientId || !clientSecret || !redirectUri) {
     return res.status(400).json({ error: 'All fields are required.' });
+  }
+
+  // Verify credentials against Microsoft Entra ID before saving
+  try {
+    console.log('Validating credentials with Microsoft Identity Platform...');
+    await axios.post(
+      'https://login.microsoftonline.com/organizations/oauth2/v2.0/token',
+      new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: 'client_credentials',
+        scope: 'https://graph.microsoft.com/.default'
+      }),
+      {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+      }
+    );
+    console.log('Credentials validation completed successfully.');
+  } catch (err) {
+    const errMsg = err.response?.data?.error_description || err.message || '';
+    
+    // Check for common Entra ID error codes
+    if (errMsg.includes('AADSTS7000215') || errMsg.toLowerCase().includes('invalid client secret')) {
+      return res.status(400).json({ 
+        error: 'Validation failed: Invalid Client Secret.', 
+        details: 'Ensure you provided the client secret VALUE, not the ID. The value should be a long string of random characters, not a UUID (dashed numbers).'
+      });
+    }
+    if (errMsg.includes('AADSTS700016') || errMsg.toLowerCase().includes('not found')) {
+      return res.status(400).json({ 
+        error: 'Validation failed: Application (client) ID not found.', 
+        details: 'Please double-check your Client ID. Make sure it is copied exactly from your App Registration Overview page.'
+      });
+    }
+    // Any other error (like tenant not found, consent required, or scopes invalid) means the Client ID and Secret themselves are CORRECT, 
+    // because Microsoft authenticated the client before throwing the tenant/consent error.
+    console.log('Credentials validation received expected consent/tenant response, credentials accepted:', errMsg);
   }
 
   config = { clientId, clientSecret, redirectUri };
@@ -307,6 +344,38 @@ app.post('/api/albums/create', checkAuth, async (req, res) => {
       items: children // Return all items (including the first one) so frontend can loop
     });
   } catch (err) {
+    const graphError = err.response?.data?.error;
+    const isSameName = graphError?.innerError?.code === 'albumSameNameExists';
+    
+    if (isSameName) {
+      console.log(`Album named "${albumName}" already exists. Looking up details...`);
+      try {
+        const albumsData = await graphCall(req, 'GET', '/me/drive/bundles');
+        const existingAlbum = albumsData.value?.find(a => a.name.toLowerCase() === albumName.toLowerCase());
+        
+        if (existingAlbum) {
+          return res.status(409).json({
+            error: 'Album already exists',
+            code: 'albumSameNameExists',
+            details: `An album named "${albumName}" already exists. You can merge items into it or rename yours.`,
+            existingAlbum: {
+              id: existingAlbum.id,
+              name: existingAlbum.name,
+              webUrl: existingAlbum.webUrl
+            }
+          });
+        }
+      } catch (listErr) {
+        console.error('Failed to look up existing album details:', listErr);
+      }
+      
+      return res.status(409).json({
+        error: 'Album already exists',
+        code: 'albumSameNameExists',
+        details: `An album named "${albumName}" already exists.`
+      });
+    }
+
     const errorDetails = extractGraphError(err);
     console.error('Error creating album:', errorDetails);
     res.status(500).json({ error: 'Failed to create album in OneDrive.', details: errorDetails });

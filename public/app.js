@@ -382,14 +382,16 @@ function updateBreadcrumbs() {
 
 function openAlbumModal() {
   state.isCreatingAlbum = false;
+  state.conflictAlbum = null;
   
   // Show input form and description
   els.createAlbumForm.classList.remove('hidden');
   document.getElementById('album-modal-desc').classList.remove('hidden');
   els.btnCloseModal.classList.remove('hidden');
   
-  // Hide progress UI
+  // Hide progress UI & conflict UI
   document.getElementById('album-progress-container').classList.add('hidden');
+  document.getElementById('album-conflict-container').classList.add('hidden');
   document.getElementById('progress-finished-actions').classList.add('hidden');
   
   // Reset progress bar elements
@@ -476,6 +478,22 @@ async function handleCreateAlbum(e) {
     });
 
     const data = await res.json();
+    
+    // Check if album name already exists (Conflict 409)
+    if (res.status === 409 && data.code === 'albumSameNameExists') {
+      console.log('Conflict: Album already exists. Redirecting user to conflict resolution pane.');
+      state.isCreatingAlbum = false;
+      state.conflictAlbum = data.existingAlbum;
+      
+      // Hide progress pane and show conflict pane
+      document.getElementById('album-progress-container').classList.add('hidden');
+      document.getElementById('album-conflict-container').classList.remove('hidden');
+      els.btnCloseModal.classList.remove('hidden');
+      
+      document.getElementById('conflict-msg-text').textContent = `An album named "${albumName}" already exists on your OneDrive. Do you want to add this folder's photos to it, or choose another name?`;
+      return;
+    }
+
     if (data.error) {
       log(`Failed to create album bundle: ${data.details || data.error}`, 'error');
       showToast(data.error, 'error');
@@ -534,6 +552,107 @@ async function handleCreateAlbum(e) {
     console.error('Error during album conversion:', err);
     log(`Fatal conversion error: ${err.message}`, 'error');
     showToast('Failed to convert folder to album.', 'error');
+  } finally {
+    state.isCreatingAlbum = false;
+    els.btnCloseModal.classList.remove('hidden');
+    document.getElementById('progress-finished-actions').classList.remove('hidden');
+  }
+}
+
+// Merge photos into an existing album bundle
+async function startAlbumMerge(albumId, albumName) {
+  state.isCreatingAlbum = true;
+  
+  const log = (text, type = 'info') => {
+    const logWindow = document.getElementById('progress-log-window');
+    const now = new Date();
+    const timeStr = now.toTimeString().split(' ')[0];
+    
+    const line = document.createElement('div');
+    line.className = 'log-line';
+    
+    let statusSpan = '';
+    if (type === 'success') {
+      statusSpan = '<span class="log-success">SUCCESS</span>';
+    } else if (type === 'error') {
+      statusSpan = '<span class="log-error">FAILED</span>';
+    }
+    
+    line.innerHTML = `
+      <span class="log-time">[${timeStr}]</span>
+      <span class="log-text">${text}</span>
+      ${statusSpan}
+    `;
+    logWindow.appendChild(line);
+    logWindow.scrollTop = logWindow.scrollHeight;
+  };
+
+  const updateProgress = (current, total, detail) => {
+    const percent = Math.round((current / total) * 100);
+    document.getElementById('progress-status-label').textContent = `Adding items (${current}/${total})...`;
+    document.getElementById('progress-percent-label').textContent = `${percent}%`;
+    document.getElementById('progress-bar-fill').style.width = `${percent}%`;
+    document.getElementById('progress-current-item').textContent = `Processing: ${detail}`;
+  };
+
+  log(`Connecting to existing album "${albumName}"...`);
+  log(`Fetching list of images in current folder...`);
+  
+  try {
+    const res = await fetch(`/api/photos/browse?folderId=${state.currentFolder.id}`);
+    const data = await res.json();
+    
+    if (data.error) {
+      log(`Failed to fetch folder items: ${data.details || data.error}`, 'error');
+      showToast(data.error, 'error');
+      return;
+    }
+    
+    const imageItems = data.items.filter(item => item.photo || item.image || (item.file && item.file.mimeType.startsWith('image/')));
+    
+    if (imageItems.length === 0) {
+      log(`No images found to add.`, 'error');
+      showToast('No images found in this folder to add.', 'error');
+      return;
+    }
+    
+    log(`Found ${imageItems.length} photos to add to existing album.`);
+    
+    // In a merge, we add ALL items since none were added during initial payload
+    for (let i = 0; i < imageItems.length; i++) {
+      const item = imageItems[i];
+      log(`[${i + 1}/${imageItems.length}] Syncing "${item.name}"...`);
+      updateProgress(i, imageItems.length, item.name);
+      
+      try {
+        const addRes = await fetch(`/api/albums/${albumId}/items`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ itemId: item.id })
+        });
+        
+        const addData = await addRes.json();
+        if (addData.error) {
+          log(`[${i + 1}/${imageItems.length}] Failed to sync "${item.name}": ${addData.details || addData.error}`, 'error');
+        } else {
+          log(`[${i + 1}/${imageItems.length}] Successfully added "${item.name}".`, 'success');
+        }
+      } catch (addErr) {
+        log(`[${i + 1}/${imageItems.length}] Network error syncing "${item.name}": ${addErr.message}`, 'error');
+      }
+      
+      updateProgress(i + 1, imageItems.length, item.name);
+    }
+    
+    log(`All operations completed. Merge into "${albumName}" successful!`, 'success');
+    showToast(`Photos added successfully to album "${albumName}"!`, 'success');
+    
+  } catch (err) {
+    console.error('Error merging into album:', err);
+    log(`Fatal merge error: ${err.message}`, 'error');
+    showToast('Failed to add photos to existing album.', 'error');
   } finally {
     state.isCreatingAlbum = false;
     els.btnCloseModal.classList.remove('hidden');
@@ -712,7 +831,8 @@ async function handleSaveConfig(e) {
       // Show login screen
       showScreen('login');
     } else {
-      showToast(data.error || 'Failed to save configuration', 'error');
+      const details = data.details ? `: ${data.details}` : '';
+      showToast(`${data.error || 'Failed to save configuration'}${details}`, 'error');
     }
   } catch (err) {
     console.error('Config save error:', err);
@@ -765,6 +885,25 @@ function setupEventListeners() {
   document.getElementById('btn-progress-done').addEventListener('click', () => {
     closeAlbumModal();
     switchTab('albums-section');
+  });
+  
+  // Conflict resolution triggers
+  document.getElementById('btn-conflict-rename').addEventListener('click', () => {
+    document.getElementById('album-conflict-container').classList.add('hidden');
+    els.createAlbumForm.classList.remove('hidden');
+    document.getElementById('album-modal-desc').classList.remove('hidden');
+    els.btnCloseModal.classList.remove('hidden');
+    els.albumNameInput.focus();
+  });
+  
+  document.getElementById('btn-conflict-merge').addEventListener('click', () => {
+    if (!state.conflictAlbum) return;
+    
+    document.getElementById('album-conflict-container').classList.add('hidden');
+    document.getElementById('album-progress-container').classList.remove('hidden');
+    els.btnCloseModal.classList.add('hidden'); // Hide close button during merge loop
+    
+    startAlbumMerge(state.conflictAlbum.id, state.conflictAlbum.name);
   });
   
   // Album Details triggers
