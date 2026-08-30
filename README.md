@@ -7,6 +7,10 @@ OneDrive Albumify is a beautiful, modern web application that allows you to conn
 - **Easy Azure AD Setup:** Step-by-step guided configuration form directly inside the app to save credentials.
 - **Client Credentials Validator:** Real-time checking of Client ID and Secret correctness against Microsoft Identity Platform before saving.
 - **Conflict Resolver:** If an album with the chosen name already exists, the app prompts you to either merge the photos into the existing album or rename it, instead of failing.
+- **EXIF & Date Folder Sorting:** Automatically sort images and videos in any folder (or Camera Roll) into date-based subfolder structures (e.g. `<year>/<month>` like `2024/08`, `2024/08 - August`, `YYYY`, etc.) based on EXIF camera metadata, video timestamps, creation date, or filename dates.
+- **Subfolder Safety Guarantee:** Pre-existing subfolders in target directories are left 100% untouched while organizing loose media files.
+- **Real-time Animated Progress & Live Logs:** Interactive progress modal featuring a candy-striped percentage bar, active item indicator (`Processing: IMG_20240830.jpg → 2024/08`), live Success/Warning/Error counter badges, and real-time folder view reloads.
+- **Camera Roll Quick Access:** Dedicated Camera Roll navigation with automatic `<year>/<month>` date folder sorting.
 - **Dynamic File Browser:** Navigate through your OneDrive Pictures folder, preview photos, and double-click to browse subfolders.
 - **Lightbox Previewer:** Click on any photo to open a high-resolution full-screen lightbox preview.
 - **One-Click Album Conversion:** Converts any directory of photos into a virtual photo album bundle in OneDrive using the official Microsoft Graph API, sequentially chunking requests to bypass API batch size limitations.

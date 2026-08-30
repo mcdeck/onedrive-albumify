@@ -34,6 +34,7 @@ const els = {
   
   // Navigation
   navBrowse: document.getElementById('nav-browse'),
+  navCameraRoll: document.getElementById('nav-cameraroll'),
   navAlbums: document.getElementById('nav-albums'),
   btnRefresh: document.getElementById('btn-refresh'),
   
@@ -42,6 +43,7 @@ const els = {
   folderActionBar: document.getElementById('folder-action-bar'),
   currentFolderTitle: document.getElementById('current-folder-title'),
   currentFolderStats: document.getElementById('current-folder-stats'),
+  btnOrganizeFolder: document.getElementById('btn-organize-folder'),
   btnConvertAlbum: document.getElementById('btn-convert-album'),
   filesGrid: document.getElementById('files-grid'),
   browseEmptyState: document.getElementById('browse-empty-state'),
@@ -58,7 +60,7 @@ const els = {
   btnOpenOneDrive: document.getElementById('btn-open-onedrive'),
   albumItemsGrid: document.getElementById('album-items-grid'),
   
-  // Modal
+  // Modal: Album
   albumModal: document.getElementById('album-modal'),
   createAlbumForm: document.getElementById('create-album-form'),
   albumNameInput: document.getElementById('album-name'),
@@ -68,6 +70,30 @@ const els = {
   btnSubmitAlbumText: document.querySelector('#btn-submit-album .btn-text'),
   btnSubmitAlbumSpinner: document.querySelector('#btn-submit-album .btn-spinner'),
   
+  // Modal: Organize
+  organizeModal: document.getElementById('organize-modal'),
+  organizeConfigForm: document.getElementById('organize-config-form'),
+  organizeStructureSelect: document.getElementById('organize-structure'),
+  btnAnalyzeFolder: document.getElementById('btn-analyze-folder'),
+  btnCloseOrganizeModal: document.getElementById('btn-close-organize-modal'),
+  btnCancelOrganize: document.getElementById('btn-cancel-organize'),
+  organizePreviewPane: document.getElementById('organize-preview-pane'),
+  btnBackToOrganizeConfig: document.getElementById('btn-back-to-organize-config'),
+  btnStartOrganize: document.getElementById('btn-start-organize'),
+  organizeProgressPane: document.getElementById('organize-progress-pane'),
+  btnOrganizeDone: document.getElementById('btn-organize-done'),
+  organizeFolderName: document.getElementById('organize-folder-name'),
+  previewGroupsList: document.getElementById('preview-groups-list'),
+  statTotalFiles: document.getElementById('stat-total-files'),
+  statPhotosCount: document.getElementById('stat-photos-count'),
+  statVideosCount: document.getElementById('stat-videos-count'),
+  statFoldersCount: document.getElementById('stat-folders-count'),
+  organizeProgressBarFill: document.getElementById('organize-progress-bar-fill'),
+  organizeProgressPercent: document.getElementById('organize-progress-percent'),
+  organizeProgressStatus: document.getElementById('organize-progress-status'),
+  organizeProgressDetail: document.getElementById('organize-progress-detail'),
+  organizeLogWindow: document.getElementById('organize-log-window'),
+
   // Lightbox
   lightbox: document.getElementById('lightbox'),
   lightboxImg: document.getElementById('lightbox-img'),
@@ -180,7 +206,9 @@ function switchTab(tabId) {
   state.activeTab = tabId;
   
   // Update sidebar buttons active state
-  els.navBrowse.classList.toggle('active', tabId === 'browse-section');
+  const isCameraRollActive = tabId === 'browse-section' && state.currentFolder.id === 'cameraroll';
+  els.navBrowse.classList.toggle('active', tabId === 'browse-section' && !isCameraRollActive);
+  els.navCameraRoll.classList.toggle('active', isCameraRollActive);
   els.navAlbums.classList.toggle('active', tabId === 'albums-section');
   
   // Hide all sections
@@ -196,8 +224,13 @@ function switchTab(tabId) {
   
   // Update header text based on active tab
   if (tabId === 'browse-section') {
-    document.getElementById('section-title').textContent = 'Browse Pictures';
-    document.getElementById('section-subtitle').textContent = 'Navigate through your Pictures folder to create albums.';
+    if (state.currentFolder.id === 'cameraroll') {
+      document.getElementById('section-title').textContent = 'Camera Roll';
+      document.getElementById('section-subtitle').textContent = 'Sort Camera Roll photos and videos into <year>/<month> subfolders.';
+    } else {
+      document.getElementById('section-title').textContent = 'Browse Pictures';
+      document.getElementById('section-subtitle').textContent = 'Navigate through your Pictures folder to create albums or organize files.';
+    }
     els.btnRefresh.style.display = 'inline-flex';
   } else if (tabId === 'albums-section') {
     document.getElementById('section-title').textContent = 'My Albums';
@@ -236,19 +269,25 @@ async function loadFolder(folderId) {
     }
 
     state.currentFolder = data.folder;
+
+    // Update active tab highlights
+    switchTab('browse-section');
     updateBreadcrumbs();
     
-    // Show Action Bar if inside a subfolder of Pictures (allowing album conversion)
-    // We only enable album conversion for subfolders (i.e. not the main 'photos' folder itself)
-    if (state.currentFolder.id !== 'photos') {
-      els.folderActionBar.classList.remove('hidden');
-      els.currentFolderTitle.textContent = state.currentFolder.name;
-      
-      const imageCount = data.items.filter(item => item.photo || item.image || (item.file && item.file.mimeType.startsWith('image/'))).length;
-      els.currentFolderStats.textContent = `${imageCount} images found in this folder`;
-      
-      // Save current name to album name input default value
-      els.albumNameInput.value = state.currentFolder.name;
+    // Always show Action Bar for all folders
+    els.folderActionBar.classList.remove('hidden');
+    els.currentFolderTitle.textContent = state.currentFolder.name;
+    
+    const mediaCount = data.items.filter(item => !item.folder).length;
+    els.currentFolderStats.textContent = `${mediaCount} loose media files in this folder`;
+    
+    // Save current name to album name input default value
+    els.albumNameInput.value = state.currentFolder.name;
+
+    if (state.currentFolder.id === 'cameraroll' || (state.currentFolder.name && state.currentFolder.name.toLowerCase() === 'camera roll')) {
+      els.btnOrganizeFolder.innerHTML = `<i class="fa-solid fa-camera-retro"></i> Sort Camera Roll by Date (&lt;year&gt;/&lt;month&gt;)`;
+    } else {
+      els.btnOrganizeFolder.innerHTML = `<i class="fa-solid fa-folder-tree"></i> Sort Folder by Date`;
     }
 
     renderItems(data.items);
@@ -843,77 +882,429 @@ async function handleSaveConfig(e) {
 }
 
 // ==========================================
+// Folder Organization (Sort into Year/Month Subfolders)
+// ==========================================
+
+function openOrganizeModal() {
+  state.isOrganizing = false;
+  state.organizePlan = null;
+
+  const modal = document.getElementById('organize-modal');
+  const closeBtn = document.getElementById('btn-close-organize-modal');
+  const folderNameEl = document.getElementById('organize-folder-name');
+
+  if (closeBtn) closeBtn.classList.remove('hidden');
+
+  if (folderNameEl) {
+    folderNameEl.textContent = state.currentFolder.name || 'Current Folder';
+    if (state.currentFolder.id === 'cameraroll' || (state.currentFolder.name && state.currentFolder.name.toLowerCase() === 'camera roll')) {
+      folderNameEl.innerHTML = `<span class="accent-text"><i class="fa-solid fa-camera-retro"></i> Camera Roll</span>`;
+    }
+  }
+
+  if (modal) {
+    modal.classList.remove('hidden');
+  }
+
+  // Immediately launch sorting process
+  startOrganizeExecution();
+}
+
+function closeOrganizeModal() {
+  if (state.isOrganizing) return;
+  const modal = document.getElementById('organize-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function startOrganizeExecution() {
+  state.isOrganizing = true;
+
+  const modal = document.getElementById('organize-modal');
+  if (modal) modal.classList.remove('hidden');
+
+  // Elements
+  const statSuccess = document.getElementById('organize-stat-success');
+  const statWarnings = document.getElementById('organize-stat-warnings');
+  const statErrors = document.getElementById('organize-stat-errors');
+  const currentFilenameEl = document.getElementById('organize-current-filename');
+  const doneBtn = document.getElementById('btn-organize-done');
+  const cancelBtn = document.getElementById('btn-cancel-organize');
+  const closeBtn = document.getElementById('btn-close-organize-modal');
+
+  const logWindow = document.getElementById('organize-log-window');
+  const progressBarFill = document.getElementById('organize-progress-bar-fill');
+  const progressPercent = document.getElementById('organize-progress-percent');
+  const progressStatus = document.getElementById('organize-progress-status');
+
+  let successCount = 0;
+  let warningCount = 0;
+  let errorCount = 0;
+  let processedCount = 0;
+
+  if (statSuccess) statSuccess.textContent = '0';
+  if (statWarnings) statWarnings.textContent = '0';
+  if (statErrors) statErrors.textContent = '0';
+  if (doneBtn) doneBtn.classList.add('hidden');
+  if (cancelBtn) cancelBtn.classList.remove('hidden');
+
+  // Reset logs and progress bar
+  if (logWindow) logWindow.innerHTML = '';
+  if (progressBarFill) progressBarFill.style.width = '0%';
+  if (progressPercent) progressPercent.textContent = '0%';
+  if (progressStatus) progressStatus.textContent = 'Analyzing folder files...';
+  if (currentFilenameEl) {
+    currentFilenameEl.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-accent"></i> Scanning EXIF metadata and timestamps...`;
+  }
+
+  const log = (text, type = 'info') => {
+    console.log(`[Sort ${type.toUpperCase()}]`, text);
+    if (!logWindow) return;
+
+    const now = new Date();
+    const timeStr = now.toTimeString().split(' ')[0];
+    const line = document.createElement('div');
+    line.className = 'log-line';
+
+    let statusSpan = '';
+    if (type === 'success') {
+      statusSpan = '<span class="log-success">SUCCESS</span>';
+    } else if (type === 'warning') {
+      statusSpan = '<span class="log-warning">WARNING</span>';
+      warningCount++;
+      if (statWarnings) statWarnings.textContent = warningCount;
+    } else if (type === 'error') {
+      statusSpan = '<span class="log-error">ERROR</span>';
+      errorCount++;
+      if (statErrors) statErrors.textContent = errorCount;
+    }
+
+    line.innerHTML = `
+      <span class="log-time">[${timeStr}]</span>
+      <span class="log-text">${text}</span>
+      ${statusSpan}
+    `;
+    logWindow.appendChild(line);
+    logWindow.scrollTop = logWindow.scrollHeight;
+  };
+
+  const updateProgress = (current, total, itemInfo) => {
+    const percent = total > 0 ? Math.round((current / total) * 100) : 100;
+    if (progressStatus) progressStatus.textContent = `Sorting files (${current}/${total})...`;
+    if (progressPercent) progressPercent.textContent = `${percent}%`;
+    if (progressBarFill) progressBarFill.style.width = `${percent}%`;
+    
+    if (itemInfo && currentFilenameEl) {
+      const icon = itemInfo.type === 'video' ? 'fa-solid fa-video' : 'fa-regular fa-image';
+      currentFilenameEl.innerHTML = `<i class="${icon} text-accent"></i> <span>Processing: <strong>${itemInfo.name}</strong> &rarr; <span class="accent-text">${itemInfo.targetPath}</span></span>`;
+    }
+  };
+
+  try {
+    const structureSelect = document.getElementById('organize-structure');
+    const structure = structureSelect ? structureSelect.value : 'YYYY/MM';
+    const scopeEl = document.querySelector('input[name="organize-scope"]:checked');
+    const scope = scopeEl ? scopeEl.value : 'all';
+
+    log(`Analyzing media files in folder "${state.currentFolder.name || 'Current Folder'}"...`);
+
+    const res = await fetch('/api/organize/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        folderId: state.currentFolder.id,
+        structure,
+        scope
+      })
+    });
+
+    const plan = await res.json();
+    if (plan.error) {
+      log(`Analysis error: ${plan.details || plan.error}`, 'error');
+      showToast(plan.error, 'error');
+      if (currentFilenameEl) {
+        currentFilenameEl.innerHTML = `<i class="fa-solid fa-circle-exclamation text-danger"></i> <span>Failed: ${plan.error}</span>`;
+      }
+      return;
+    }
+
+    state.organizePlan = plan;
+
+    if (!plan.groups || plan.groups.length === 0 || plan.totalFiles === 0) {
+      if (progressStatus) progressStatus.textContent = 'No loose files to sort';
+      if (progressPercent) progressPercent.textContent = '100%';
+      if (progressBarFill) progressBarFill.style.width = '100%';
+      if (currentFilenameEl) {
+        currentFilenameEl.innerHTML = `<i class="fa-solid fa-circle-info text-accent"></i> <span>No loose media files found directly in this folder root.</span>`;
+      }
+      log(`No loose media files found in folder root. All items are either already organized into subfolders or no media files are present.`, 'info');
+      showToast('No loose media files found to organize in this folder.', 'info');
+      return;
+    }
+
+    const rootParentId = plan.folder.id;
+    const groups = plan.groups;
+    const totalFiles = plan.totalFiles;
+
+    log(`Analysis complete! Found ${totalFiles} loose media files (${plan.imageCount} photos, ${plan.videoCount} videos) to sort into ${groups.length} subfolders.`);
+
+    const folderCache = {};
+    folderCache[''] = rootParentId;
+
+    for (let gIndex = 0; gIndex < groups.length; gIndex++) {
+      const group = groups[gIndex];
+      log(`Setting up target subfolder: "${group.displayPath}"...`);
+
+      // 1. Ensure subfolder path exists
+      let currentParentId = rootParentId;
+      let pathAccumulator = '';
+
+      for (let segmentIndex = 0; segmentIndex < group.relativePath.length; segmentIndex++) {
+        const seg = group.relativePath[segmentIndex];
+        pathAccumulator = pathAccumulator ? `${pathAccumulator}/${seg}` : seg;
+
+        if (!folderCache[pathAccumulator]) {
+          log(`Ensuring subfolder "${seg}"...`);
+          try {
+            const folderRes = await fetch('/api/organize/ensure-folder', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                parentId: currentParentId,
+                folderName: seg
+              })
+            });
+            const folderData = await folderRes.json();
+            if (folderData.error) {
+              log(`Failed to create subfolder "${seg}": ${folderData.details || folderData.error}`, 'error');
+              throw new Error(folderData.error);
+            }
+            folderCache[pathAccumulator] = folderData.folderId;
+            const actionText = folderData.created ? 'Created subfolder' : 'Found existing subfolder';
+            log(`${actionText} "${seg}" (ID: ${folderData.folderId})`, 'success');
+          } catch (fErr) {
+            log(`Subfolder creation error: ${fErr.message}`, 'error');
+            throw fErr;
+          }
+        }
+
+        currentParentId = folderCache[pathAccumulator];
+      }
+
+      const targetSubfolderId = currentParentId;
+
+      // 2. Move each item in this group
+      for (let iIndex = 0; iIndex < group.items.length; iIndex++) {
+        const item = group.items[iIndex];
+        
+        updateProgress(processedCount, totalFiles, { name: item.name, type: item.type, targetPath: group.displayPath });
+        log(`Moving file "${item.name}" into ${group.displayPath}...`);
+
+        try {
+          const moveRes = await fetch('/api/organize/move-item', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              itemId: item.id,
+              targetFolderId: targetSubfolderId
+            })
+          });
+
+          const moveData = await moveRes.json();
+          processedCount++;
+
+          if (moveData.error) {
+            log(`Failed moving "${item.name}": ${moveData.details || moveData.error}`, 'error');
+          } else if (moveData.renamed) {
+            successCount++;
+            if (statSuccess) statSuccess.textContent = successCount;
+            log(`Moved "${item.name}" -> ${group.displayPath} (Renamed to ${moveData.item.name} due to existing name conflict)`, 'warning');
+          } else {
+            successCount++;
+            if (statSuccess) statSuccess.textContent = successCount;
+            log(`Moved "${item.name}" -> ${group.displayPath}`, 'success');
+          }
+        } catch (mErr) {
+          processedCount++;
+          log(`Network/Server error moving "${item.name}": ${mErr.message}`, 'error');
+        }
+
+        updateProgress(processedCount, totalFiles, { name: item.name, type: item.type, targetPath: group.displayPath });
+      }
+
+      // Live background update of folder view after each subfolder group
+      try {
+        loadFolder(state.currentFolder.id);
+      } catch (lErr) {}
+    }
+
+    if (currentFilenameEl) {
+      currentFilenameEl.innerHTML = `<i class="fa-solid fa-circle-check text-success"></i> <span>All ${totalFiles} items processed! (${successCount} moved, ${warningCount} warnings, ${errorCount} errors)</span>`;
+    }
+    log(`Organization complete! ${successCount} files moved successfully. Warnings: ${warningCount}, Errors: ${errorCount}`, errorCount > 0 ? 'warning' : 'success');
+    
+    // Live update of folder view
+    try {
+      await loadFolder(state.currentFolder.id);
+    } catch (lErr) {}
+
+    if (errorCount > 0) {
+      showToast(`Finished with ${errorCount} error(s) and ${warningCount} warning(s). Check the log window for details.`, 'warning');
+    } else {
+      showToast(`Successfully organized ${successCount} files into subfolders!`, 'success');
+    }
+
+  } catch (err) {
+    console.error('Fatal organization error:', err);
+    log(`Fatal organization error: ${err.message}`, 'error');
+    showToast('Failed to complete sorting operation.', 'error');
+  } finally {
+    state.isOrganizing = false;
+    if (closeBtn) closeBtn.classList.remove('hidden');
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+    if (doneBtn) doneBtn.classList.remove('hidden');
+    // Ensure final folder view is fresh
+    try {
+      loadFolder(state.currentFolder.id);
+    } catch (lErr) {}
+  }
+}
+
+// ==========================================
 // Event Listeners Setups
 // ==========================================
 
 function setupEventListeners() {
   // Navigation
-  els.navBrowse.addEventListener('click', () => switchTab('browse-section'));
-  els.navAlbums.addEventListener('click', () => switchTab('albums-section'));
+  if (els.navBrowse) {
+    els.navBrowse.addEventListener('click', () => {
+      state.breadcrumbs = [{ id: 'photos', name: 'Pictures' }];
+      loadFolder('photos');
+    });
+  }
+
+  if (els.navCameraRoll) {
+    els.navCameraRoll.addEventListener('click', () => {
+      state.breadcrumbs = [{ id: 'photos', name: 'Pictures' }, { id: 'cameraroll', name: 'Camera Roll' }];
+      loadFolder('cameraroll');
+    });
+  }
+
+  if (els.navAlbums) els.navAlbums.addEventListener('click', () => switchTab('albums-section'));
   
-  els.btnRefresh.addEventListener('click', () => {
-    if (state.activeTab === 'browse-section') {
-      loadFolder(state.currentFolder.id);
-    } else if (state.activeTab === 'albums-section') {
-      loadAlbums();
-    }
-  });
+  if (els.btnRefresh) {
+    els.btnRefresh.addEventListener('click', () => {
+      if (state.activeTab === 'browse-section') {
+        loadFolder(state.currentFolder.id);
+      } else if (state.activeTab === 'albums-section') {
+        loadAlbums();
+      }
+    });
+  }
 
   // Config UI interactions
-  els.configForm.addEventListener('submit', handleSaveConfig);
+  if (els.configForm) els.configForm.addEventListener('submit', handleSaveConfig);
   
-  els.toggleSecretBtn.addEventListener('click', () => {
-    const isPw = els.clientSecretInput.type === 'password';
-    els.clientSecretInput.type = isPw ? 'text' : 'password';
-    els.toggleSecretBtn.querySelector('i').className = isPw ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
-  });
+  if (els.toggleSecretBtn) {
+    els.toggleSecretBtn.addEventListener('click', () => {
+      const isPw = els.clientSecretInput.type === 'password';
+      els.clientSecretInput.type = isPw ? 'text' : 'password';
+      els.toggleSecretBtn.querySelector('i').className = isPw ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
+    });
+  }
 
-  els.btnReconfigure.addEventListener('click', () => showScreen('setup'));
-  els.btnSettings.addEventListener('click', () => showScreen('setup'));
+  if (els.btnReconfigure) els.btnReconfigure.addEventListener('click', () => showScreen('setup'));
+  if (els.btnSettings) els.btnSettings.addEventListener('click', () => showScreen('setup'));
 
   // Album creation modal triggers
-  els.btnConvertAlbum.addEventListener('click', openAlbumModal);
-  els.btnCloseModal.addEventListener('click', closeAlbumModal);
-  els.btnCancelModal.addEventListener('click', closeAlbumModal);
-  els.albumModal.addEventListener('click', (e) => {
-    if (e.target === els.albumModal) closeAlbumModal();
-  });
+  if (els.btnConvertAlbum) els.btnConvertAlbum.addEventListener('click', openAlbumModal);
+  if (els.btnCloseModal) els.btnCloseModal.addEventListener('click', closeAlbumModal);
+  if (els.btnCancelModal) els.btnCancelModal.addEventListener('click', closeAlbumModal);
+  if (els.albumModal) {
+    els.albumModal.addEventListener('click', (e) => {
+      if (e.target === els.albumModal) closeAlbumModal();
+    });
+  }
   
-  els.createAlbumForm.addEventListener('submit', handleCreateAlbum);
+  if (els.createAlbumForm) els.createAlbumForm.addEventListener('submit', handleCreateAlbum);
   
-  // Done button inside progress view
-  document.getElementById('btn-progress-done').addEventListener('click', () => {
-    closeAlbumModal();
-    switchTab('albums-section');
+  const progressDoneBtn = document.getElementById('btn-progress-done');
+  if (progressDoneBtn) {
+    progressDoneBtn.addEventListener('click', () => {
+      closeAlbumModal();
+      switchTab('albums-section');
+    });
+  }
+
+  // Organize folder modal triggers
+  if (els.btnOrganizeFolder) els.btnOrganizeFolder.addEventListener('click', openOrganizeModal);
+  if (els.btnCloseOrganizeModal) els.btnCloseOrganizeModal.addEventListener('click', closeOrganizeModal);
+  if (els.btnCancelOrganize) els.btnCancelOrganize.addEventListener('click', closeOrganizeModal);
+  if (els.organizeModal) {
+    els.organizeModal.addEventListener('click', (e) => {
+      if (e.target === els.organizeModal) closeOrganizeModal();
+    });
+  }
+
+  // Organize steps
+  if (els.organizeConfigForm) els.organizeConfigForm.addEventListener('submit', handleAnalyzeFolder);
+  if (els.btnBackToOrganizeConfig) {
+    els.btnBackToOrganizeConfig.addEventListener('click', () => {
+      if (els.organizePreviewPane) els.organizePreviewPane.classList.add('hidden');
+      if (els.organizeConfigForm) els.organizeConfigForm.classList.remove('hidden');
+    });
+  }
+  if (els.btnStartOrganize) els.btnStartOrganize.addEventListener('click', startOrganizeExecution);
+  if (els.btnOrganizeDone) {
+    els.btnOrganizeDone.addEventListener('click', () => {
+      closeOrganizeModal();
+      loadFolder(state.currentFolder.id);
+    });
+  }
+
+  // Radio cards toggle selection
+  document.querySelectorAll('.radio-card input[type="radio"]').forEach(radio => {
+    radio.addEventListener('change', () => {
+      document.querySelectorAll('.radio-card').forEach(card => card.classList.remove('active'));
+      const card = radio.closest('.radio-card');
+      if (card) card.classList.add('active');
+    });
   });
   
   // Conflict resolution triggers
-  document.getElementById('btn-conflict-rename').addEventListener('click', () => {
-    document.getElementById('album-conflict-container').classList.add('hidden');
-    els.createAlbumForm.classList.remove('hidden');
-    document.getElementById('album-modal-desc').classList.remove('hidden');
-    els.btnCloseModal.classList.remove('hidden');
-    els.albumNameInput.focus();
-  });
+  const conflictRenameBtn = document.getElementById('btn-conflict-rename');
+  if (conflictRenameBtn) {
+    conflictRenameBtn.addEventListener('click', () => {
+      document.getElementById('album-conflict-container').classList.add('hidden');
+      els.createAlbumForm.classList.remove('hidden');
+      document.getElementById('album-modal-desc').classList.remove('hidden');
+      els.btnCloseModal.classList.remove('hidden');
+      els.albumNameInput.focus();
+    });
+  }
   
-  document.getElementById('btn-conflict-merge').addEventListener('click', () => {
-    if (!state.conflictAlbum) return;
-    
-    document.getElementById('album-conflict-container').classList.add('hidden');
-    document.getElementById('album-progress-container').classList.remove('hidden');
-    els.btnCloseModal.classList.add('hidden'); // Hide close button during merge loop
-    
-    startAlbumMerge(state.conflictAlbum.id, state.conflictAlbum.name);
-  });
+  const conflictMergeBtn = document.getElementById('btn-conflict-merge');
+  if (conflictMergeBtn) {
+    conflictMergeBtn.addEventListener('click', () => {
+      if (!state.conflictAlbum) return;
+      
+      document.getElementById('album-conflict-container').classList.add('hidden');
+      document.getElementById('album-progress-container').classList.remove('hidden');
+      els.btnCloseModal.classList.add('hidden');
+      
+      startAlbumMerge(state.conflictAlbum.id, state.conflictAlbum.name);
+    });
+  }
   
   // Album Details triggers
-  els.btnBackToAlbums.addEventListener('click', () => switchTab('albums-section'));
+  if (els.btnBackToAlbums) els.btnBackToAlbums.addEventListener('click', () => switchTab('albums-section'));
 
   // Lightbox overlay close trigger
-  els.lightboxClose.addEventListener('click', closeLightbox);
-  els.lightbox.addEventListener('click', (e) => {
-    if (e.target === els.lightbox) closeLightbox();
-  });
+  if (els.lightboxClose) els.lightboxClose.addEventListener('click', closeLightbox);
+  if (els.lightbox) {
+    els.lightbox.addEventListener('click', (e) => {
+      if (e.target === els.lightbox) closeLightbox();
+    });
+  }
 }
 
 // ==========================================

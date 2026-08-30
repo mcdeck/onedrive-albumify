@@ -260,13 +260,127 @@ app.get('/auth/logout', (req, res) => {
   res.redirect('/');
 });
 
-// 7. Browse Pictures folder or specific subfolder
+// Helper to resolve special or standard folder items
+async function resolveFolderItem(req, folderId) {
+  if (!folderId || folderId === 'photos') {
+    try {
+      return await graphCall(req, 'GET', '/me/drive/special/photos');
+    } catch (e) {
+      return await graphCall(req, 'GET', '/me/drive/root:/Pictures');
+    }
+  }
+  if (folderId === 'cameraroll') {
+    try {
+      return await graphCall(req, 'GET', '/me/drive/special/cameraroll');
+    } catch (e) {
+      try {
+        const photosChildren = await graphCall(req, 'GET', '/me/drive/special/photos/children');
+        const found = photosChildren.value?.find(item => item.folder && item.name.toLowerCase() === 'camera roll');
+        if (found) return found;
+      } catch (err2) {}
+      return await graphCall(req, 'GET', '/me/drive/root:/Pictures/Camera Roll');
+    }
+  }
+  return await graphCall(req, 'GET', `/me/drive/items/${folderId}`);
+}
+
+// Helper to fetch all children of a folder with pagination
+async function getAllFolderChildren(req, folderId) {
+  let endpoint = `/me/drive/items/${folderId}/children`;
+  if (folderId === 'photos') {
+    endpoint = '/me/drive/special/photos/children';
+  } else if (folderId === 'cameraroll') {
+    try {
+      const crItem = await resolveFolderItem(req, 'cameraroll');
+      endpoint = `/me/drive/items/${crItem.id}/children`;
+    } catch (e) {
+      endpoint = '/me/drive/special/cameraroll/children';
+    }
+  }
+
+  let allItems = [];
+  let nextUrl = `https://graph.microsoft.com/v1.0${endpoint}`;
+
+  while (nextUrl) {
+    let data;
+    if (nextUrl.startsWith('https://graph.microsoft.com/v1.0')) {
+      const relUrl = nextUrl.substring('https://graph.microsoft.com/v1.0'.length);
+      data = await graphCall(req, 'GET', relUrl);
+    } else {
+      const token = req.session.tokens.access_token;
+      const response = await axios.get(nextUrl, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+      data = response.data;
+    }
+
+    if (data.value && Array.isArray(data.value)) {
+      allItems.push(...data.value);
+    }
+    nextUrl = data['@odata.nextLink'] || null;
+  }
+
+  return allItems;
+}
+
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"
+];
+
+// Helper to extract date taken from EXIF, video, file system, or filename
+function extractDateTaken(item) {
+  if (item.photo && item.photo.takenDateTime) {
+    const d = new Date(item.photo.takenDateTime);
+    if (!isNaN(d.getTime())) return d;
+  }
+  if (item.video && item.video.takenDateTime) {
+    const d = new Date(item.video.takenDateTime);
+    if (!isNaN(d.getTime())) return d;
+  }
+  if (item.fileSystemInfo && item.fileSystemInfo.createdDateTime) {
+    const d = new Date(item.fileSystemInfo.createdDateTime);
+    if (!isNaN(d.getTime())) return d;
+  }
+  if (item.createdDateTime) {
+    const d = new Date(item.createdDateTime);
+    if (!isNaN(d.getTime())) return d;
+  }
+  if (item.name) {
+    const match = item.name.match(/(19\d\d|20\d\d)[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\d|3[01])/);
+    if (match) {
+      const year = parseInt(match[1], 10);
+      const month = parseInt(match[2], 10) - 1;
+      const day = parseInt(match[3], 10);
+      return new Date(Date.UTC(year, month, day));
+    }
+  }
+  return null;
+}
+
+// 7. Browse Pictures folder, Camera Roll, or specific subfolder
 app.get('/api/photos/browse', checkAuth, async (req, res) => {
-  const folderId = req.query.folderId;
+  const folderId = req.query.folderId || 'photos';
   try {
     let endpoint = '/me/drive/special/photos/children?$expand=thumbnails';
-    if (folderId && folderId !== 'photos') {
+    let folderInfo = { id: 'photos', name: 'Pictures' };
+
+    if (folderId === 'cameraroll') {
+      try {
+        const crItem = await resolveFolderItem(req, 'cameraroll');
+        endpoint = `/me/drive/items/${crItem.id}/children?$expand=thumbnails`;
+        folderInfo = { id: 'cameraroll', realId: crItem.id, name: crItem.name || 'Camera Roll', parentId: crItem.parentReference?.id };
+      } catch (crErr) {
+        endpoint = '/me/drive/special/cameraroll/children?$expand=thumbnails';
+        folderInfo = { id: 'cameraroll', name: 'Camera Roll' };
+      }
+    } else if (folderId !== 'photos') {
       endpoint = `/me/drive/items/${folderId}/children?$expand=thumbnails`;
+      const folderData = await graphCall(req, 'GET', `/me/drive/items/${folderId}`);
+      folderInfo = { id: folderData.id, name: folderData.name, parentId: folderData.parentReference?.id };
     }
 
     const data = await graphCall(req, 'GET', endpoint);
@@ -278,26 +392,204 @@ app.get('/api/photos/browse', checkAuth, async (req, res) => {
       folder: item.folder ? { childCount: item.folder.childCount } : null,
       file: item.file ? { mimeType: item.file.mimeType } : null,
       photo: item.photo || null,
+      video: item.video || null,
       image: item.image || null,
       size: item.size,
       webUrl: item.webUrl,
       downloadUrl: item['@microsoft.graph.downloadUrl'] || null,
-      // Select medium thumbnail if available
       thumbnail: item.thumbnails?.[0]?.medium?.url || item.thumbnails?.[0]?.large?.url || null
     }));
-
-    // Find the folder info if we are browsing a subfolder
-    let folderInfo = { id: 'photos', name: 'Pictures' };
-    if (folderId && folderId !== 'photos') {
-      const folderData = await graphCall(req, 'GET', `/me/drive/items/${folderId}`);
-      folderInfo = { id: folderData.id, name: folderData.name, parentId: folderData.parentReference?.id };
-    }
 
     res.json({ folder: folderInfo, items });
   } catch (err) {
     const errorDetails = extractGraphError(err);
     console.error('Error browsing photos:', errorDetails);
     res.status(500).json({ error: 'Failed to retrieve files from OneDrive.', details: errorDetails });
+  }
+});
+
+// 7b. Analyze folder files for sorting by EXIF/Date taken into subfolders
+app.post('/api/organize/analyze', checkAuth, async (req, res) => {
+  const { folderId, structure = 'YYYY/MM', scope = 'all' } = req.body;
+
+  try {
+    const folderItem = await resolveFolderItem(req, folderId || 'photos');
+    const realFolderId = folderItem.id;
+    const folderName = folderItem.name || (folderId === 'cameraroll' ? 'Camera Roll' : 'Pictures');
+
+    // Fetch all children via pagination
+    const allChildren = await getAllFolderChildren(req, folderId || 'photos');
+
+    // Filter out directories (only organize loose files)
+    const mediaFiles = allChildren.filter(item => {
+      if (item.folder) return false;
+      
+      const isImg = !!(item.image || item.photo || (item.file?.mimeType?.startsWith('image/')) ||
+        (item.name && item.name.match(/\.(jpg|jpeg|png|heic|gif|webp|tiff|bmp|raw|arw|cr2|nef)$/i)));
+      const isVid = !!(item.video || (item.file?.mimeType?.startsWith('video/')) ||
+        (item.name && item.name.match(/\.(mp4|mov|avi|mkv|m4v|3gp|wmv|mts|m2ts)$/i)));
+
+      if (scope === 'images') return isImg;
+      if (scope === 'videos') return isVid;
+      return isImg || isVid;
+    });
+
+    let imageCount = 0;
+    let videoCount = 0;
+    const groupsMap = {};
+
+    mediaFiles.forEach(item => {
+      const isVid = !!(item.video || (item.file?.mimeType?.startsWith('video/')) ||
+        (item.name && item.name.match(/\.(mp4|mov|avi|mkv|m4v|3gp|wmv|mts|m2ts)$/i)));
+      
+      if (isVid) videoCount++;
+      else imageCount++;
+
+      const dateTaken = extractDateTaken(item);
+      let year = 'Unknown';
+      let month2Digit = '00';
+      let monthName = 'Unknown';
+      let relativePath = ['Unsorted'];
+      let displayPath = 'Unsorted';
+
+      if (dateTaken) {
+        year = dateTaken.getUTCFullYear().toString();
+        const m = dateTaken.getUTCMonth();
+        month2Digit = (m + 1).toString().padStart(2, '0');
+        monthName = MONTH_NAMES[m] || 'Unknown';
+
+        if (structure === 'YYYY/MM') {
+          relativePath = [year, month2Digit];
+          displayPath = `${year}/${month2Digit}`;
+        } else if (structure === 'YYYY/MM-Name') {
+          relativePath = [year, `${month2Digit} - ${monthName}`];
+          displayPath = `${year}/${month2Digit} - ${monthName}`;
+        } else if (structure === 'YYYY/YYYY-MM') {
+          relativePath = [year, `${year}-${month2Digit}`];
+          displayPath = `${year}/${year}-${month2Digit}`;
+        } else if (structure === 'YYYY') {
+          relativePath = [year];
+          displayPath = year;
+        } else {
+          relativePath = [year, month2Digit];
+          displayPath = `${year}/${month2Digit}`;
+        }
+      }
+
+      if (!groupsMap[displayPath]) {
+        groupsMap[displayPath] = {
+          displayPath,
+          relativePath,
+          items: []
+        };
+      }
+
+      groupsMap[displayPath].items.push({
+        id: item.id,
+        name: item.name,
+        size: item.size,
+        dateTaken: dateTaken ? dateTaken.toISOString() : null,
+        type: isVid ? 'video' : 'image'
+      });
+    });
+
+    const groups = Object.values(groupsMap).sort((a, b) => a.displayPath.localeCompare(b.displayPath));
+
+    res.json({
+      folder: {
+        id: realFolderId,
+        name: folderName,
+        originalFolderId: folderId
+      },
+      totalFiles: mediaFiles.length,
+      imageCount,
+      videoCount,
+      groups
+    });
+  } catch (err) {
+    const errorDetails = extractGraphError(err);
+    console.error('Error analyzing folder for organization:', errorDetails);
+    res.status(500).json({ error: 'Failed to analyze folder.', details: errorDetails });
+  }
+});
+
+// 7c. Ensure a subfolder exists inside parentId
+app.post('/api/organize/ensure-folder', checkAuth, async (req, res) => {
+  const { parentId, folderName } = req.body;
+  if (!parentId || !folderName) {
+    return res.status(400).json({ error: 'parentId and folderName are required.' });
+  }
+
+  try {
+    const childrenData = await graphCall(req, 'GET', `/me/drive/items/${parentId}/children`);
+    const existing = childrenData.value?.find(
+      item => item.folder && item.name.toLowerCase() === folderName.toLowerCase()
+    );
+
+    if (existing) {
+      return res.json({ folderId: existing.id, name: existing.name, created: false });
+    }
+
+    const createdFolder = await graphCall(req, 'POST', `/me/drive/items/${parentId}/children`, {
+      name: folderName,
+      folder: {},
+      '@microsoft.graph.conflictBehavior': 'rename'
+    });
+
+    res.json({ folderId: createdFolder.id, name: createdFolder.name, created: true });
+  } catch (err) {
+    try {
+      const childrenData = await graphCall(req, 'GET', `/me/drive/items/${parentId}/children`);
+      const existing = childrenData.value?.find(
+        item => item.folder && item.name.toLowerCase() === folderName.toLowerCase()
+      );
+      if (existing) {
+        return res.json({ folderId: existing.id, name: existing.name, created: false });
+      }
+    } catch (e2) {}
+
+    const errorDetails = extractGraphError(err);
+    console.error(`Error ensuring folder "${folderName}":`, errorDetails);
+    res.status(500).json({ error: `Failed to create/find subfolder "${folderName}".`, details: errorDetails });
+  }
+});
+
+// 7d. Move an item into targetFolderId
+app.post('/api/organize/move-item', checkAuth, async (req, res) => {
+  const { itemId, targetFolderId } = req.body;
+  if (!itemId || !targetFolderId) {
+    return res.status(400).json({ error: 'itemId and targetFolderId are required.' });
+  }
+
+  try {
+    const updatedItem = await graphCall(req, 'PATCH', `/me/drive/items/${itemId}`, {
+      parentReference: { id: targetFolderId }
+    });
+
+    res.json({ success: true, item: { id: updatedItem.id, name: updatedItem.name } });
+  } catch (err) {
+    const errorDetails = extractGraphError(err);
+    
+    if (err.response?.status === 409 || errorDetails.includes('nameAlreadyExists')) {
+      try {
+        const itemInfo = await graphCall(req, 'GET', `/me/drive/items/${itemId}`);
+        const extMatch = itemInfo.name.match(/(\.[^.]+)$/);
+        const ext = extMatch ? extMatch[1] : '';
+        const baseName = extMatch ? itemInfo.name.substring(0, itemInfo.name.length - ext.length) : itemInfo.name;
+        const newName = `${baseName}_${Date.now().toString().slice(-4)}${ext}`;
+
+        const retriedItem = await graphCall(req, 'PATCH', `/me/drive/items/${itemId}`, {
+          name: newName,
+          parentReference: { id: targetFolderId }
+        });
+        return res.json({ success: true, item: { id: retriedItem.id, name: retriedItem.name }, renamed: true });
+      } catch (retryErr) {
+        console.error(`Failed retry move for item ${itemId}:`, extractGraphError(retryErr));
+      }
+    }
+
+    console.error(`Error moving item ${itemId}:`, errorDetails);
+    res.status(500).json({ error: 'Failed to move file into subfolder.', details: errorDetails });
   }
 });
 

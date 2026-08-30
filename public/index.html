@@ -154,6 +154,9 @@
         <button class="nav-item active" data-target="browse-section" id="nav-browse">
           <i class="fa-solid fa-folder-tree"></i> Browse Pictures
         </button>
+        <button class="nav-item" data-target="browse-section" id="nav-cameraroll">
+          <i class="fa-solid fa-camera-retro"></i> Camera Roll
+        </button>
         <button class="nav-item" data-target="albums-section" id="nav-albums">
           <i class="fa-solid fa-images"></i> My Albums
         </button>
@@ -200,9 +203,14 @@
             <h2 id="current-folder-title">Folder Name</h2>
             <p id="current-folder-stats">Contains 0 files</p>
           </div>
-          <button id="btn-convert-album" class="btn btn-accent btn-glow">
-            <i class="fa-solid fa-wand-magic-sparkles"></i> Convert Folder to Album
-          </button>
+          <div class="folder-action-buttons">
+            <button id="btn-organize-folder" class="btn btn-primary btn-glow">
+              <i class="fa-solid fa-folder-tree"></i> Sort Folder by Date
+            </button>
+            <button id="btn-convert-album" class="btn btn-accent btn-glow">
+              <i class="fa-solid fa-wand-magic-sparkles"></i> Convert Folder to Album
+            </button>
+          </div>
         </div>
 
         <!-- Directory Grid / List -->
@@ -318,6 +326,110 @@
             </button>
             <button type="button" class="btn btn-secondary btn-block" id="btn-conflict-rename">
               <i class="fa-solid fa-pen"></i> Choose a Different Name
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Organize Folder by Date -->
+  <div class="modal-overlay hidden" id="organize-modal">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h2><i class="fa-solid fa-folder-tree text-primary"></i> Sorting <span id="organize-folder-name" class="text-main">Current Folder</span></h2>
+        <button class="modal-close" id="btn-close-organize-modal"><i class="fa-solid fa-times"></i></button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-subtitle" id="organize-modal-desc" style="color: var(--text-muted); font-size: 0.92rem; line-height: 1.5; margin-bottom: 16px;">
+          Sorting images and videos into date subfolders using EXIF metadata and file timestamps.
+        </p>
+
+        <!-- Execution Progress Pane -->
+        <div class="progress-container" id="organize-progress-pane">
+          <div class="preview-stats-bar" style="margin-bottom: 14px;">
+            <div class="stat-badge">
+              <i class="fa-solid fa-circle-check text-success"></i>
+              <span>Moved: <strong id="organize-stat-success">0</strong></span>
+            </div>
+            <div class="stat-badge warning-badge">
+              <i class="fa-solid fa-triangle-exclamation text-warning"></i>
+              <span>Warnings: <strong id="organize-stat-warnings">0</strong></span>
+            </div>
+            <div class="stat-badge danger-badge">
+              <i class="fa-solid fa-circle-xmark text-danger"></i>
+              <span>Errors: <strong id="organize-stat-errors">0</strong></span>
+            </div>
+          </div>
+
+          <div class="progress-info">
+            <span class="progress-status" id="organize-progress-status">Analyzing files...</span>
+            <span class="progress-percent" id="organize-progress-percent">0%</span>
+          </div>
+          
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill progress-bar-animated" id="organize-progress-bar-fill"></div>
+          </div>
+
+          <div class="current-file-bar">
+            <i class="fa-solid fa-file-arrow-up text-accent"></i>
+            <span id="organize-current-filename">Scanning folder contents...</span>
+          </div>
+
+          <!-- Collapsible Options -->
+          <details class="log-details" style="margin-bottom: 12px;">
+            <summary><i class="fa-solid fa-sliders"></i> Pattern Options (Default: year / month)</summary>
+            <div style="padding: 14px; background: rgba(0,0,0,0.2);">
+              <div class="form-group" style="margin-bottom: 12px;">
+                <label for="organize-structure" style="font-size: 0.85rem;"><i class="fa-solid fa-folder-tree"></i> Subfolder Pattern</label>
+                <select id="organize-structure" class="form-select">
+                  <option value="YYYY/MM" selected>year / month (e.g. 2024/08)</option>
+                  <option value="YYYY/MM-Name">year / month - Name (e.g. 2024/08 - August)</option>
+                  <option value="YYYY/YYYY-MM">year / year-month (e.g. 2024/2024-08)</option>
+                  <option value="YYYY">year only (e.g. 2024)</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label style="font-size: 0.85rem;"><i class="fa-solid fa-filter"></i> Scope</label>
+                <div class="radio-group">
+                  <label class="radio-card active">
+                    <input type="radio" name="organize-scope" value="all" checked>
+                    <div class="radio-content">
+                      <i class="fa-solid fa-photo-film"></i>
+                      <span>Images &amp; Videos</span>
+                    </div>
+                  </label>
+                  <label class="radio-card">
+                    <input type="radio" name="organize-scope" value="images">
+                    <div class="radio-content">
+                      <i class="fa-regular fa-image"></i>
+                      <span>Images Only</span>
+                    </div>
+                  </label>
+                  <label class="radio-card">
+                    <input type="radio" name="organize-scope" value="videos">
+                    <div class="radio-content">
+                      <i class="fa-solid fa-video"></i>
+                      <span>Videos Only</span>
+                    </div>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <!-- Log Window -->
+          <details class="log-details" id="organize-log-accordion" open>
+            <summary><i class="fa-solid fa-list-ul"></i> Live Activity Log (Warnings &amp; Errors Listed Below)</summary>
+            <div class="log-window" id="organize-log-window">
+              <!-- Logs populated dynamically -->
+            </div>
+          </details>
+
+          <div class="modal-actions" id="organize-finished-actions" style="margin-top: 20px;">
+            <button type="button" class="btn btn-secondary" id="btn-cancel-organize">Cancel</button>
+            <button type="button" class="btn btn-primary btn-block btn-glow hidden" id="btn-organize-done">
+              <i class="fa-solid fa-circle-check"></i> Done &amp; Refresh Folder
             </button>
           </div>
         </div>
